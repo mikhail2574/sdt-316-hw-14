@@ -1,9 +1,42 @@
-# avatar-service (stores one picture per news post): the pod (Deployment) and
-# a stable name in front of it (Service).
-#
-# There is no volume: pictures are written to /data/avatars inside the
-# container, so they are lost when the pod is replaced. That is why there is
-# only one replica (see below).
+# avatar-service (stores one picture per news post): its settings
+# (ConfigMap), its storage (PersistentVolumeClaim), the pod (Deployment) and a
+# stable name in front of it (Service). This is the `avatar-service` service
+# from docker-compose.yml.
+
+# A ConfigMap holds settings that are not secret. These are the three
+# variables of the Compose `environment:` block, unchanged. Changing one means
+# editing this file and restarting the pod, not rebuilding the image.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: avatar-service-config
+  namespace: student-news
+data:
+  PORT: "8090"
+  # Must match the volume mount below, or uploads land outside the volume.
+  UPLOAD_DIR: /data/avatars
+  # Largest accepted image: 2 MiB. A limit, not a secret: anyone can find it
+  # by uploading a bigger file and reading the 413.
+  MAX_BYTES: "2097152"
+---
+# Disk space for the pictures that outlives any pod. Delete the pod and its
+# replacement mounts the same claim, so the pictures are still there. This is
+# the Compose named volume `avatar_data`.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: avatar-data
+  namespace: student-news
+spec:
+  # ReadWriteOnce (RWO): mounted read-write by one node at a time. No
+  # storageClassName, so the cluster's default class is used; in minikube
+  # that is `standard`, which creates the volume for us.
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -12,19 +45,31 @@ metadata:
   labels:
     app: avatar-service
 spec:
-  # One pod only. Each pod has its own /data/avatars, so with two pods an
-  # upload would land on one and a GET could hit the other and return 404.
+  # One pod only. The pictures live on one RWO volume; a second pod could not
+  # mount it on another node, and even on the same node two writers would
+  # need locking the service does not have.
   replicas: 1
+  # Recreate stops the old pod before it starts the new one. The default,
+  # RollingUpdate, starts the new pod first, and that pod would wait for a
+  # volume the old pod still holds. Same reasoning as the db Deployment.
+  strategy:
+    type: Recreate
   # Which pods belong to this Deployment: must match the template's labels.
   selector:
     matchLabels:
       app: avatar-service
-  # The blueprint for every pod this Deployment creates.
   template:
     metadata:
       labels:
         app: avatar-service
     spec:
+      securityContext:
+        # The volume is mounted with group 10001 (the app's group) and made
+        # group-writable, so the non-root process can write pictures to it on
+        # clusters whose storage is created root-owned. minikube's volumes
+        # are world-writable, so there it changes nothing, but on most real
+        # clusters uploads would fail with "permission denied" without it.
+        fsGroup: 10001
       containers:
         - name: avatar-service
           # Built from avatar-service/Dockerfile and copied into minikube with
@@ -33,8 +78,59 @@ spec:
           # Use the image already on the node; pull only when it is missing.
           imagePullPolicy: IfNotPresent
           ports:
-            # PORT defaults to 8090 (avatar-service/README.md).
             - containerPort: 8090
+          # Every key of the ConfigMap becomes an environment variable:
+          # PORT, UPLOAD_DIR and MAX_BYTES.
+          envFrom:
+            - configMapRef:
+                name: avatar-service-config
+          volumeMounts:
+            - name: avatars
+              mountPath: /data/avatars
+          # startupProbe: gives the JVM time to start. The other two probes
+          # only begin once this one has passed. It only asks "is the port
+          # open?": up to 24 x 5s = 120 seconds, plenty for Spring Boot on a
+          # throttled CPU.
+          startupProbe:
+            tcpSocket:
+              port: 8090
+            periodSeconds: 5
+            failureThreshold: 24
+          # readinessProbe: "may this pod receive traffic?" /health returns 200
+          # only when UPLOAD_DIR exists and is writable, i.e. when an upload
+          # would actually work. While it fails, the Service sends nothing.
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8090
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # livenessProbe: "is this process stuck?" When it fails, the
+          # container is restarted. It only checks that the port answers, on
+          # purpose: /health fails for a wrong UPLOAD_DIR or a full or broken
+          # volume, and a restart fixes none of those. It would only turn a
+          # clear "not ready" into an endless CrashLoopBackOff.
+          livenessProbe:
+            tcpSocket:
+              port: 8090
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          # requests: what the scheduler reserves for the container.
+          # limits:   the most it may use. Above the memory limit the
+          #           container is killed (OOMKilled); above the CPU limit it
+          #           is only slowed down (throttled).
+          # The limit leaves room for the JVM heap to grow while handling
+          # 2 MiB uploads; small enough that the whole stack still fits a
+          # 2-CPU / 2200 MB minikube. Measured usage: see HOMEWORK-14.md.
+          resources:
+            requests:
+              cpu: 100m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
           # The image already runs as `app` (USER 10001:10001 in
           # avatar-service/Dockerfile). Stating it here makes Kubernetes
           # enforce it: a root image would not be started.
@@ -43,9 +139,14 @@ spec:
             runAsUser: 10001
             runAsGroup: 10001
             allowPrivilegeEscalation: false
+      volumes:
+        - name: avatars
+          persistentVolumeClaim:
+            claimName: avatar-data
 ---
 # One stable name, `avatar-service`, in front of the pod, reachable only
 # inside the cluster (ClusterIP). The browser reaches it via port-forward.
+# Only a Ready pod (readinessProbe passing) receives traffic.
 apiVersion: v1
 kind: Service
 metadata:

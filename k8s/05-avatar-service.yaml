@@ -1,0 +1,60 @@
+# avatar-service (stores one picture per news post): the pod (Deployment) and
+# a stable name in front of it (Service).
+#
+# There is no volume: pictures are written to /data/avatars inside the
+# container, so they are lost when the pod is replaced. That is why there is
+# only one replica (see below).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: avatar-service
+  namespace: student-news
+  labels:
+    app: avatar-service
+spec:
+  # One pod only. Each pod has its own /data/avatars, so with two pods an
+  # upload would land on one and a GET could hit the other and return 404.
+  replicas: 1
+  # Which pods belong to this Deployment: must match the template's labels.
+  selector:
+    matchLabels:
+      app: avatar-service
+  # The blueprint for every pod this Deployment creates.
+  template:
+    metadata:
+      labels:
+        app: avatar-service
+    spec:
+      containers:
+        - name: avatar-service
+          # Built from avatar-service/Dockerfile and copied into minikube with
+          # `minikube image load`. An explicit version, never :latest.
+          image: avatar-service:1.0
+          # Use the image already on the node; pull only when it is missing.
+          imagePullPolicy: IfNotPresent
+          ports:
+            # PORT defaults to 8090 (avatar-service/README.md).
+            - containerPort: 8090
+          # The image already runs as `app` (USER 10001:10001 in
+          # avatar-service/Dockerfile). Stating it here makes Kubernetes
+          # enforce it: a root image would not be started.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+---
+# One stable name, `avatar-service`, in front of the pod, reachable only
+# inside the cluster (ClusterIP). The browser reaches it via port-forward.
+apiVersion: v1
+kind: Service
+metadata:
+  name: avatar-service
+  namespace: student-news
+spec:
+  type: ClusterIP
+  selector:
+    app: avatar-service
+  ports:
+    - port: 8090
+      targetPort: 8090

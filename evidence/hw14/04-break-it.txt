@@ -1,0 +1,63 @@
+# k8s/05-avatar-service.yaml, ConfigMap edited:
+$ diff -u <good> k8s/05-avatar-service.yaml
+--- k8s/05-avatar-service.yaml (good)
++++ k8s/05-avatar-service.yaml (broken)
+@@ -14,7 +14,7 @@
+ data:
+   PORT: "8090"
+   # Must match the volume mount below, or uploads land outside the volume.
+-  UPLOAD_DIR: /data/avatars
++  UPLOAD_DIR: /proc/avatars
+   # Largest accepted image: 2 MiB. A limit, not a secret: anyone can find it
+   # by uploading a bigger file and reading the 413.
+   MAX_BYTES: "2097152"
+
+$ kubectl apply -f k8s/05-avatar-service.yaml
+configmap/avatar-service-config configured
+persistentvolumeclaim/avatar-data unchanged
+deployment.apps/avatar-service unchanged
+service/avatar-service unchanged
+$ kubectl rollout restart deployment/avatar-service -n student-news
+deployment.apps/avatar-service restarted
+
+$ kubectl get pods -n student-news
+NAME                              READY   STATUS    RESTARTS        AGE
+avatar-service-5c89fc976f-vtlph   0/1     Running   0               47s
+backend-7566898784-vlrq4          1/1     Running   1 (2m35s ago)   3m45s
+backend-7566898784-zfvtx          1/1     Running   1 (2m36s ago)   3m45s
+db-6b55b998cb-sph4f               1/1     Running   0               3m45s
+frontend-6499c8cf48-924jv         1/1     Running   0               3m45s
+frontend-6499c8cf48-xh7zg         1/1     Running   0               3m45s
+
+$ kubectl describe pod -n student-news avatar-service-5c89fc976f-vtlph   (Conditions and Events)
+Conditions:
+  Type                        Status
+  PodReadyToStartContainers   True 
+  Initialized                 True 
+  Ready                       False 
+  ContainersReady             False 
+  PodScheduled                True 
+Events:
+  Type     Reason     Age                From               Message
+  ----     ------     ----               ----               -------
+  Normal   Scheduled  47s                default-scheduler  Successfully assigned student-news/avatar-service-5c89fc976f-vtlph to minikube
+  Normal   Pulled     47s                kubelet            spec.containers{avatar-service}: Container image "avatar-service:1.0" already present on machine and can be accessed by the pod
+  Normal   Created    47s                kubelet            spec.containers{avatar-service}: Container created
+  Normal   Started    47s                kubelet            spec.containers{avatar-service}: Container started
+  Warning  Unhealthy  32s (x3 over 42s)  kubelet            spec.containers{avatar-service}: Startup probe failed: dial tcp 10.244.0.11:8090: connect: connection refused
+  Warning  Unhealthy  7s (x3 over 26s)   kubelet            spec.containers{avatar-service}: Readiness probe failed: HTTP probe failed with statuscode: 503
+
+$ kubectl get endpointslices -n student-news -l kubernetes.io/service-name=avatar-service -o wide
+10.244.0.11  ready=false
+
+$ kubectl logs -n student-news avatar-service-5c89fc976f-vtlph | grep -i -E 'warn|avatars'
+2026-12-09T22:27:06.452Z  INFO 1 --- [avatar-service] [           main] c.e.avatars.AvatarServiceApplication     : Starting AvatarServiceApplication v0.0.1-SNAPSHOT using Java 27.0.1.1 with PID 1 (/app/app.jar started by app in /app)
+2026-12-09T22:27:06.457Z  INFO 1 --- [avatar-service] [           main] c.e.avatars.AvatarServiceApplication     : No active profile set, falling back to 1 default profile: "default"
+2026-12-09T22:27:15.644Z  INFO 1 --- [avatar-service] [           main] com.example.avatars.AvatarStorage        : storing avatars in /proc/avatars
+2026-12-09T22:27:15.646Z  WARN 1 --- [avatar-service] [           main] com.example.avatars.AvatarStorage        : could not create upload directory /proc/avatars: no such file or directory
+2026-12-09T22:27:15.647Z  WARN 1 --- [avatar-service] [           main] com.example.avatars.AvatarStorage        : upload directory /proc/avatars is missing. /health will return 503 and uploads will fail until this is fixed.
+
+$ kubectl port-forward -n student-news pod/avatar-service-5c89fc976f-vtlph 8091:8090 &   # straight to the pod: the Service has no ready endpoint
+$ curl -s -w "\nHTTP %{http_code}\n" http://localhost:8091/health
+{"status":"error","detail":"upload directory /proc/avatars is missing"}
+HTTP 503

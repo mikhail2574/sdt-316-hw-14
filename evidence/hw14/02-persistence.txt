@@ -1,0 +1,32 @@
+$ kubectl port-forward -n student-news service/avatar-service 8090:8090 &
+$ curl -s http://localhost:8090/health
+{"status":"ok"}
+$ curl -s -F "file=@hw14-test.png" http://localhost:8090/avatars/news-7
+{"id":"news-7","url":"/avatars/news-7","size":1818,"content_type":"image/png"}
+$ curl -s -o before.png -w "%{http_code} %{size_download} bytes\n" http://localhost:8090/avatars/news-7
+200 1818 bytes
+
+$ kubectl delete -n student-news pod/avatar-service-779d648d48-p4sb4
+pod "avatar-service-779d648d48-p4sb4" deleted from student-news namespace
+$ kubectl get pods -n student-news -l app=avatar-service -w   (until the replacement is 1/1)
+pod/avatar-service-779d648d48-xj4xz condition met
+NAME                              READY   STATUS    RESTARTS   AGE
+avatar-service-779d648d48-xj4xz   1/1     Running   0          16s
+
+# old port-forward died with the old pod ("lost connection to pod"); start a new one
+$ kubectl port-forward -n student-news service/avatar-service 8090:8090 &
+$ curl -s -o after.png -w "%{http_code} %{size_download} bytes\n" http://localhost:8090/avatars/news-7
+200 1818 bytes
+$ sha256sum hw14-test.png before.png after.png
+0773185972c4d579f1901e590d643b7814a90c3f1925e65f99e57c7484067b95 *hw14-test.png
+0773185972c4d579f1901e590d643b7814a90c3f1925e65f99e57c7484067b95 *before.png
+0773185972c4d579f1901e590d643b7814a90c3f1925e65f99e57c7484067b95 *after.png
+
+$ kubectl get pvc -n student-news
+NAME            STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+avatar-data     Bound    pvc-29bdfcbf-0f6b-4db4-9036-70ed5a472d53   1Gi        RWO            standard       <unset>                 2m18s
+postgres-data   Bound    pvc-81374b07-4efd-442b-bb36-e2f1554f0c89   1Gi        RWO            standard       <unset>                 2m18s
+
+$ kubectl exec -n student-news deploy/avatar-service -- ls -l /data/avatars   # inside the NEW pod
+total 4
+-rw-r--r-- 1 app app 1818 Dec  9 22:26 news-7.png

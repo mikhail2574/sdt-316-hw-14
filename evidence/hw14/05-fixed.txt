@@ -1,0 +1,33 @@
+# put the value back
+$ kubectl apply -f k8s/05-avatar-service.yaml
+configmap/avatar-service-config configured
+persistentvolumeclaim/avatar-data unchanged
+deployment.apps/avatar-service unchanged
+service/avatar-service unchanged
+$ kubectl rollout restart deployment/avatar-service -n student-news
+deployment.apps/avatar-service restarted
+$ kubectl rollout status deployment/avatar-service -n student-news
+Waiting for deployment "avatar-service" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "avatar-service" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "avatar-service" rollout to finish: 0 out of 1 new replicas have been updated...
+Waiting for deployment "avatar-service" rollout to finish: 0 of 1 updated replicas are available...
+deployment "avatar-service" successfully rolled out
+
+$ kubectl get pods -n student-news
+NAME                              READY   STATUS    RESTARTS        AGE
+avatar-service-75f4dc48c8-wx44h   1/1     Running   0               16s
+backend-7566898784-vlrq4          1/1     Running   1 (3m25s ago)   4m35s
+backend-7566898784-zfvtx          1/1     Running   1 (3m26s ago)   4m35s
+db-6b55b998cb-sph4f               1/1     Running   0               4m35s
+frontend-6499c8cf48-924jv         1/1     Running   0               4m35s
+frontend-6499c8cf48-xh7zg         1/1     Running   0               4m35s
+
+$ kubectl get endpointslices ... (avatar-service)
+10.244.0.12  ready=true
+
+$ kubectl port-forward -n student-news service/avatar-service 8090:8090 &
+$ curl -s -w "\nHTTP %{http_code}\n" http://localhost:8090/health
+{"status":"ok"}
+HTTP 200
+$ curl -s -o /dev/null -w "%{http_code} %{size_download} bytes\n" http://localhost:8090/avatars/news-7   # picture from Part 1 is still there
+200 1818 bytes

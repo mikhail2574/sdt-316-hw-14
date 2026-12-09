@@ -1,0 +1,22 @@
+$ kubectl describe pod -n student-news -l app=avatar-service | grep -E "Liveness|Readiness|Startup|Limits|Requests|cpu|memory|Environment Variables from|avatar-service-config"
+    Limits:
+      cpu:     500m
+      memory:  384Mi
+    Requests:
+      cpu:      100m
+      memory:   192Mi
+    Liveness:   tcp-socket :8090 delay=0s timeout=3s period=10s #success=1 #failure=3
+    Readiness:  http-get http://:8090/health delay=0s timeout=3s period=10s #success=1 #failure=3
+    Startup:    tcp-socket :8090 delay=0s timeout=1s period=5s #success=1 #failure=24
+    Environment Variables from:
+      avatar-service-config  ConfigMap  Optional: false
+    ClaimName:  avatar-data
+  Warning  Unhealthy  24s (x2 over 29s)  kubelet            spec.containers{avatar-service}: Startup probe failed: dial tcp 10.244.0.10:8090: connect: connection refused
+
+# memory / CPU actually used by the container (cgroup v1 counters; minikube has no metrics-server)
+$ kubectl exec -n student-news deploy/avatar-service -- sh -c "cat /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/cpu/cpu.cfs_quota_us /sys/fs/cgroup/cpu/cpu.cfs_period_us; ps -o rss,comm"
+memory usage  159248384 bytes = 151Mi
+memory limit  402653184 bytes = 384Mi
+cpu quota     50000us per 100000us = 0.5 CPU
+RSS  COMMAND
+170m java

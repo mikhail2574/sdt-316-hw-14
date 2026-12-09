@@ -1,0 +1,27 @@
+$ kubectl get pods -n student-news
+NAME                              READY   STATUS    RESTARTS      AGE
+avatar-service-779d648d48-p4sb4   1/1     Running   0             106s
+backend-7566898784-vlrq4          1/1     Running   1 (37s ago)   107s
+backend-7566898784-zfvtx          1/1     Running   1 (38s ago)   107s
+db-6b55b998cb-sph4f               1/1     Running   0             107s
+frontend-6499c8cf48-924jv         1/1     Running   0             107s
+frontend-6499c8cf48-xh7zg         1/1     Running   0             107s
+
+$ kubectl get pvc -n student-news
+NAME            STATUS   VOLUME                                     CAPACITY   ACCESS MODES   STORAGECLASS   VOLUMEATTRIBUTESCLASS   AGE
+avatar-data     Bound    pvc-29bdfcbf-0f6b-4db4-9036-70ed5a472d53   1Gi        RWO            standard       <unset>                 107s
+postgres-data   Bound    pvc-81374b07-4efd-442b-bb36-e2f1554f0c89   1Gi        RWO            standard       <unset>                 107s
+
+$ kubectl get configmap avatar-service-config -n student-news -o yaml | grep -A4 "^data:"
+data:
+  MAX_BYTES: "2097152"
+  PORT: "8090"
+  UPLOAD_DIR: /data/avatars
+kind: ConfigMap
+
+$ kubectl exec -n student-news deploy/avatar-service -- sh -c "env | grep -E ^(PORT|UPLOAD_DIR|MAX_BYTES)= ; id; ls -ld /data/avatars"
+MAX_BYTES=2097152
+PORT=8090
+UPLOAD_DIR=/data/avatars
+uid=10001(app) gid=10001(app) groups=10001(app)
+drwxrwxrwx 2 root root 4096 Dec  9 22:25 /data/avatars
